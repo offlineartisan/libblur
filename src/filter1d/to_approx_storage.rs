@@ -41,7 +41,7 @@ macro_rules! impl_to_approx_storage {
         impl ToApproxStorage<$to> for $from {
             #[inline(always)]
             fn to_approx_(self) -> $to {
-                ((self + (1 << (<$from>::approx_level() - 1))) >> <$from>::approx_level())
+                (self.saturating_add(1 << (<$from>::approx_level() - 1)) >> <$from>::approx_level())
                     .min(<$to>::MAX.into())
                     .max(<$to>::MIN.into()) as $to
             }
@@ -108,5 +108,28 @@ impl ApproxLevel for u64 {
     #[inline]
     fn approx_level() -> i32 {
         31
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ToApproxStorage;
+
+    #[test]
+    fn test_to_approx_storage_saturates_near_max() {
+        assert_eq!(
+            <u32 as ToApproxStorage<u16>>::to_approx_(u32::MAX),
+            u16::MAX
+        );
+        assert_eq!(
+            <u32 as ToApproxStorage<u16>>::to_approx_(u32::MAX - 16383),
+            u16::MAX
+        );
+        assert_eq!(
+            <i32 as ToApproxStorage<u16>>::to_approx_(i32::MAX),
+            u16::MAX
+        );
+        assert_eq!(<u32 as ToApproxStorage<u16>>::to_approx_(16384), 1);
+        assert_eq!(<u32 as ToApproxStorage<u16>>::to_approx_(16383), 0);
     }
 }

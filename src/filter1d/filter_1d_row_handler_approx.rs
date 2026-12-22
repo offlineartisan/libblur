@@ -28,9 +28,30 @@
  */
 use crate::ImageSize;
 use crate::filter1d::arena::Arena;
+use crate::filter1d::filter_1d_column_handler_approx::uq15_u32_safe;
 use crate::filter1d::filter_row_approx::filter_row_approx;
 use crate::filter1d::filter_row_symmetric_approx::filter_row_symmetric_approx;
 use std::sync::Arc;
+
+/// Overflow-free `u64` accumulator fallback for `u16` UQ15 row filtering when
+/// `!uq15_u32_safe(scanned_kernel)`.
+fn filter_row_approx_u16_u64<const N: usize>(
+    _arena: Arena,
+    arena_src: &[u16],
+    dst: &mut [u16],
+    image_size: ImageSize,
+    scanned_kernel: &[u32],
+) {
+    let width = image_size.width * N;
+    let length = scanned_kernel.len();
+    for x in 0..width {
+        let mut acc = 0u64;
+        for i in 0..length {
+            acc = acc.saturating_add((arena_src[x + i * N] as u64) * (scanned_kernel[i] as u64));
+        }
+        dst[x] = ((acc.saturating_add(1u64 << 14)) >> 15).min(u16::MAX as u64) as u16;
+    }
+}
 
 pub trait ResolveRowHandlerApprox<T>: Send + Sync {
     fn single_row(&self, arena: Arena, arena_src: &[T], dst: &mut [T], image_size: ImageSize);
@@ -227,10 +248,21 @@ impl Filter1DRowHandlerApprox<u16, u32> for u16 {
         is_kernel_symmetric: bool,
         kernel: &[u32],
     ) -> Arc<dyn ResolveRowHandlerApprox<u16> + Send + Sync> {
-        if is_kernel_symmetric {
+        if !uq15_u32_safe(kernel) {
+            return Arc::new(RowHandlerApprox {
+                single_row: filter_row_approx_u16_u64::<N>,
+                kernel: kernel.to_vec(),
+            });
+        }
+        if is_kernel_symmetric && kernel.iter().all(|&w| w <= u16::MAX as u32) {
             use crate::filter1d::neon::filter_row_symm_neon_uq15_u16;
             Arc::new(RowHandlerApprox {
                 single_row: filter_row_symm_neon_uq15_u16::<N>,
+                kernel: kernel.to_vec(),
+            })
+        } else if is_kernel_symmetric {
+            Arc::new(RowHandlerApprox {
+                single_row: filter_row_symmetric_approx::<u16, u32, N>,
                 kernel: kernel.to_vec(),
             })
         } else {
@@ -246,6 +278,12 @@ impl Filter1DRowHandlerApprox<u16, u32> for u16 {
         is_kernel_symmetric: bool,
         kernel: &[u32],
     ) -> Arc<dyn ResolveRowHandlerApprox<u16> + Send + Sync> {
+        if !uq15_u32_safe(kernel) {
+            return Arc::new(RowHandlerApprox {
+                single_row: filter_row_approx_u16_u64::<N>,
+                kernel: kernel.to_vec(),
+            });
+        }
         #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
         if std::arch::is_x86_feature_detected!("avx512bw") && is_kernel_symmetric {
             use crate::filter1d::avx512::filter_row_avx512_symm_uq15_u16;
@@ -291,6 +329,12 @@ impl Filter1DRowHandlerApprox<u16, u32> for u16 {
         is_kernel_symmetric: bool,
         kernel: &[u32],
     ) -> Arc<dyn ResolveRowHandlerApprox<u16> + Send + Sync> {
+        if !uq15_u32_safe(kernel) {
+            return Arc::new(RowHandlerApprox {
+                single_row: filter_row_approx_u16_u64::<N>,
+                kernel: kernel.to_vec(),
+            });
+        }
         if is_kernel_symmetric {
             Arc::new(RowHandlerApprox {
                 single_row: filter_row_symmetric_approx::<u16, u32, N>,

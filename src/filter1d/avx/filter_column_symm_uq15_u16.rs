@@ -233,7 +233,7 @@ fn filter_column_avx_symm_uq15_u16_impl(
             }
 
             let dst_ptr0 = dst.get_unchecked_mut(cx..).as_mut_ptr();
-            let rnd = _mm_set1_epi32((1 << 14) - 1);
+            let rnd = _mm_set1_epi32(1 << 14);
             _mm_storeu_si64(
                 dst_ptr0 as *mut _,
                 _mm_packus_epi32(

@@ -79,6 +79,42 @@ pub(crate) fn q15_i16_safe(kernel: &[i32]) -> bool {
         && kernel.iter().map(|&x| x.unsigned_abs() as u64).sum::<u64>() <= 3 << 14
 }
 
+/// Whether the 32-bit UQ15 SIMD/scalar kernels for `u16` can run `kernel`
+/// without overflowing `u32` (including the `1 << 14` rounding bias).
+/// Each tap multiplies a `u16` pixel (<= 65535), so `sum * 65535 + 16384 <= u32::MAX`
+/// (equivalently `sum <= 65536`). Kernels with larger L1 sum fall back to an
+/// overflow-free `u64` accumulator that saturates cleanly to `u16::MAX`.
+pub(crate) fn uq15_u32_safe(kernel: &[u32]) -> bool {
+    kernel
+        .iter()
+        .try_fold(0u64, |acc, &w| acc.checked_add(w as u64))
+        .is_some_and(|sum| {
+            sum.saturating_mul(u16::MAX as u64)
+                .saturating_add(1u64 << 14)
+                <= u32::MAX as u64
+        })
+}
+
+/// Overflow-free `u64` accumulator fallback for `u16` UQ15 column filtering when
+/// `!uq15_u32_safe(scanned_kernel)`.
+fn filter_column_approx_u16_u64(
+    arena: Arena,
+    arena_src: &[&[u16]],
+    dst: &mut [u16],
+    image_size: ImageSize,
+    scanned_kernel: &[u32],
+) {
+    let dst_stride = image_size.width * arena.components;
+    let length = scanned_kernel.len();
+    for x in 0..dst_stride {
+        let mut acc = 0u64;
+        for i in 0..length {
+            acc = acc.saturating_add((arena_src[i][x] as u64) * (scanned_kernel[i] as u64));
+        }
+        dst[x] = ((acc.saturating_add(1u64 << 14)) >> 15).min(u16::MAX as u64) as u16;
+    }
+}
+
 /// Q0.7 weights summing to 128. Only valid when [q07_eligible] holds.
 #[allow(unused)]
 pub(crate) fn make_q07_weights(weights: &[i32]) -> Vec<i8> {
@@ -361,6 +397,14 @@ impl BuildColumnHandlerApprox<u16, u32> for u16 {
         is_kernel_symmetric: bool,
         kernel: &[u32],
     ) -> Arc<dyn ResolveColumnHandlerApprox<u16> + Send + Sync> {
+        if !uq15_u32_safe(kernel) {
+            return Arc::new(ColumnHandlerApprox {
+                single_row: filter_column_approx_u16_u64,
+                multiple_rows: None,
+                kernel: kernel.to_vec(),
+            });
+        }
+
         #[cfg(all(target_arch = "x86_64", feature = "avx"))]
         if std::arch::is_x86_feature_detected!("avx2") && is_kernel_symmetric {
             use crate::filter1d::avx::{
@@ -384,7 +428,7 @@ impl BuildColumnHandlerApprox<u16, u32> for u16 {
         }
 
         #[cfg(all(target_arch = "aarch64", feature = "neon"))]
-        if is_kernel_symmetric {
+        if is_kernel_symmetric && kernel.iter().all(|&w| w <= u16::MAX as u32) {
             use crate::filter1d::neon::{
                 filter_column_symm_neon_uq15_u16, filter_symm_column_neon_uq15_u16_x3,
             };

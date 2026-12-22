@@ -323,7 +323,7 @@ pub(crate) fn _mm256_pack_epi32_x4_epi8(store: (__m256i, __m256i)) -> __m256i {
 #[inline]
 #[target_feature(enable = "avx2")]
 pub(crate) fn _mm256_pack_epi32_x4_epu16(store: (__m256i, __m256i)) -> __m256i {
-    let rnd = _mm256_set1_epi32((1 << 14) - 1);
+    let rnd = _mm256_set1_epi32(1 << 14);
     _mm256_packus_epi32(
         _mm256_srli_epi32::<15>(_mm256_add_epi32(store.0, rnd)),
         _mm256_srli_epi32::<15>(_mm256_add_epi32(store.1, rnd)),

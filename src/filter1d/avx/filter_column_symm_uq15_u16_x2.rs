@@ -297,7 +297,7 @@ fn filter_column_avx_symm_u8_i32_impl_x2(
             let dst_ptr0 = dst0.get_unchecked_mut(cx..).as_mut_ptr();
             let dst_ptr1 = dst1.get_unchecked_mut(cx..).as_mut_ptr();
 
-            let rnd = _mm_set1_epi32((1 << 14) - 1);
+            let rnd = _mm_set1_epi32(1 << 14);
             _mm_storeu_si64(
                 dst_ptr0 as *mut _,
                 _mm_packus_epi32(

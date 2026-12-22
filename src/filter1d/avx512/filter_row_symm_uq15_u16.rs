@@ -78,7 +78,7 @@ fn filter_row_avx512_symm_uq15_u16_impl<const N: usize>(
         let max_width = width * arena.components;
 
         let coeff = _mm512_set1_epi32(*scanned_kernel.get_unchecked(half_len) as i32);
-        let rnd = _mm512_set1_epi32((1 << 14) - 1);
+        let rnd = _mm512_set1_epi32(1 << 14);
 
         while cx + 64 <= max_width {
             let shifted_src = local_src.get_unchecked(cx..);

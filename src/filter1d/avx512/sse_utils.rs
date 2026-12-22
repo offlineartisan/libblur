@@ -595,7 +595,7 @@ pub(crate) fn _mm_pack_epi32_x2_epi8(store: (__m128i, __m128i)) -> __m128i {
 #[inline(always)]
 pub(crate) fn _mm_pack_epi32_x2_epu16(store: (__m128i, __m128i)) -> __m128i {
     unsafe {
-        let rnd = _mm_set1_epi32((1 << 14) - 1);
+        let rnd = _mm_set1_epi32(1 << 14);
         _mm_packus_epi32(
             _mm_srli_epi32::<15>(_mm_add_epi32(store.0, rnd)),
             _mm_srli_epi32::<15>(_mm_add_epi32(store.1, rnd)),

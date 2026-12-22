@@ -89,7 +89,7 @@ pub(crate) fn _mm512_mul_add_symm_epu16_by_epu16_x4(
 #[inline(always)]
 pub(crate) fn _mm512_pack_epi32_x4_epu16(store: (__m512i, __m512i)) -> __m512i {
     unsafe {
-        let rnd = _mm512_set1_epi32((1 << 14) - 1);
+        let rnd = _mm512_set1_epi32(1 << 14);
         _mm512_packus_epi32(
             _mm512_srli_epi32::<15>(_mm512_add_epi32(store.0, rnd)),
             _mm512_srli_epi32::<15>(_mm512_add_epi32(store.1, rnd)),
