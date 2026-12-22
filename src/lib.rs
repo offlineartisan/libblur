@@ -163,7 +163,9 @@ pub use filter2d::{
     FftNumber, fft_next_good_size, filter_2d_fft, filter_2d_fft_complex, filter_2d_rgb_fft,
     filter_2d_rgb_fft_complex, filter_2d_rgba_fft, filter_2d_rgba_fft_complex,
 };
-pub use filter2d::{filter_2d, filter_2d_arbitrary, filter_2d_rgb, filter_2d_rgba};
+pub use filter2d::{
+    filter_2d, filter_2d_arbitrary, filter_2d_rgb, filter_2d_rgba, mul_spectrum_in_place_f32_planar,
+};
 pub use gamma_curves::TransferFunction;
 #[cfg(feature = "nightly_f16")]
 pub use gaussian::gaussian_blur_f16;

@@ -26,9 +26,11 @@
  * // OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
  * // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
+#[cfg(feature = "fft")]
 use num_complex::Complex;
 use std::arch::x86_64::*;
 
+#[cfg(feature = "fft")]
 pub(crate) fn avx_fma_mul_spectrum_in_place_f32(
     value1: &mut [Complex<f32>],
     other: &[Complex<f32>],
@@ -41,6 +43,7 @@ pub(crate) fn avx_fma_mul_spectrum_in_place_f32(
     }
 }
 
+#[cfg(feature = "fft")]
 #[inline]
 #[target_feature(enable = "avx", enable = "fma")]
 unsafe fn _mm_fcmul_ps(a: __m128, b: __m128) -> __m128 {
@@ -51,6 +54,7 @@ unsafe fn _mm_fcmul_ps(a: __m128, b: __m128) -> __m128 {
     _mm_fmaddsub_ps(a, temp1, mul2)
 }
 
+#[cfg(feature = "fft")]
 #[inline]
 #[target_feature(enable = "avx", enable = "fma")]
 unsafe fn _mm256_fcmul_ps(a: __m256, b: __m256) -> __m256 {
@@ -66,6 +70,7 @@ unsafe fn _mm256_fcmul_ps(a: __m256, b: __m256) -> __m256 {
     _mm256_fmaddsub_ps(ar, b, _mm256_mul_ps(ai, bswap))
 }
 
+#[cfg(feature = "fft")]
 #[target_feature(enable = "avx2", enable = "fma")]
 unsafe fn mul_spectrum_in_place_f32_impl(
     value1: &mut [Complex<f32>],
@@ -142,6 +147,129 @@ unsafe fn mul_spectrum_in_place_f32_impl(
             );
 
             _mm_storeu_si64(dst as *mut Complex<f32> as *mut _, _mm_castps_si128(lo));
+        }
+    }
+}
+
+pub(crate) fn avx_fma_mul_spectrum_in_place_f32_planar(
+    re1: &mut [f32],
+    im1: &mut [f32],
+    re2: &[f32],
+    im2: &[f32],
+    scale: f32,
+) {
+    unsafe {
+        mul_spectrum_in_place_f32_planar_impl(re1, im1, re2, im2, scale);
+    }
+}
+
+#[inline]
+#[target_feature(enable = "avx2", enable = "fma")]
+unsafe fn fcmul_planar_x8(
+    ar: __m256,
+    ai: __m256,
+    br: __m256,
+    bi: __m256,
+    vscale: __m256,
+) -> (__m256, __m256) {
+    // Bit-exact match with _mm256_fmaddsub_ps(ar, b, ai*bswap) * vscale:
+    //   re = fmsub(ar, br, ai * bi) * scale
+    //   im = fmadd(ar, bi, ai * br) * scale
+    // Zero shuffle/permute instructions across all 8 complex lanes.
+    let re = _mm256_mul_ps(_mm256_fmsub_ps(ar, br, _mm256_mul_ps(ai, bi)), vscale);
+    let im = _mm256_mul_ps(_mm256_fmadd_ps(ar, bi, _mm256_mul_ps(ai, br)), vscale);
+    (re, im)
+}
+
+#[target_feature(enable = "avx2", enable = "fma")]
+unsafe fn mul_spectrum_in_place_f32_planar_impl(
+    re1: &mut [f32],
+    im1: &mut [f32],
+    re2: &[f32],
+    im2: &[f32],
+    scale: f32,
+) {
+    unsafe {
+        let n = re1.len().min(im1.len()).min(re2.len()).min(im2.len());
+        let re1 = &mut re1[..n];
+        let im1 = &mut im1[..n];
+        let re2 = &re2[..n];
+        let im2 = &im2[..n];
+
+        let vscale = _mm256_set1_ps(scale);
+        let mut i = 0usize;
+
+        // 32-wide (4 x f32x8) unrolled shuffle-free AVX2+FMA loop
+        while i + 32 <= n {
+            let ar0 = _mm256_loadu_ps(re1.as_ptr().add(i));
+            let ai0 = _mm256_loadu_ps(im1.as_ptr().add(i));
+            let br0 = _mm256_loadu_ps(re2.as_ptr().add(i));
+            let bi0 = _mm256_loadu_ps(im2.as_ptr().add(i));
+
+            let ar1 = _mm256_loadu_ps(re1.as_ptr().add(i + 8));
+            let ai1 = _mm256_loadu_ps(im1.as_ptr().add(i + 8));
+            let br1 = _mm256_loadu_ps(re2.as_ptr().add(i + 8));
+            let bi1 = _mm256_loadu_ps(im2.as_ptr().add(i + 8));
+
+            let ar2 = _mm256_loadu_ps(re1.as_ptr().add(i + 16));
+            let ai2 = _mm256_loadu_ps(im1.as_ptr().add(i + 16));
+            let br2 = _mm256_loadu_ps(re2.as_ptr().add(i + 16));
+            let bi2 = _mm256_loadu_ps(im2.as_ptr().add(i + 16));
+
+            let ar3 = _mm256_loadu_ps(re1.as_ptr().add(i + 24));
+            let ai3 = _mm256_loadu_ps(im1.as_ptr().add(i + 24));
+            let br3 = _mm256_loadu_ps(re2.as_ptr().add(i + 24));
+            let bi3 = _mm256_loadu_ps(im2.as_ptr().add(i + 24));
+
+            let (rr0, ri0) = fcmul_planar_x8(ar0, ai0, br0, bi0, vscale);
+            let (rr1, ri1) = fcmul_planar_x8(ar1, ai1, br1, bi1, vscale);
+            let (rr2, ri2) = fcmul_planar_x8(ar2, ai2, br2, bi2, vscale);
+            let (rr3, ri3) = fcmul_planar_x8(ar3, ai3, br3, bi3, vscale);
+
+            _mm256_storeu_ps(re1.as_mut_ptr().add(i), rr0);
+            _mm256_storeu_ps(im1.as_mut_ptr().add(i), ri0);
+            _mm256_storeu_ps(re1.as_mut_ptr().add(i + 8), rr1);
+            _mm256_storeu_ps(im1.as_mut_ptr().add(i + 8), ri1);
+            _mm256_storeu_ps(re1.as_mut_ptr().add(i + 16), rr2);
+            _mm256_storeu_ps(im1.as_mut_ptr().add(i + 16), ri2);
+            _mm256_storeu_ps(re1.as_mut_ptr().add(i + 24), rr3);
+            _mm256_storeu_ps(im1.as_mut_ptr().add(i + 24), ri3);
+
+            i += 32;
+        }
+
+        while i + 8 <= n {
+            let ar = _mm256_loadu_ps(re1.as_ptr().add(i));
+            let ai = _mm256_loadu_ps(im1.as_ptr().add(i));
+            let br = _mm256_loadu_ps(re2.as_ptr().add(i));
+            let bi = _mm256_loadu_ps(im2.as_ptr().add(i));
+            let (rr, ri) = fcmul_planar_x8(ar, ai, br, bi, vscale);
+            _mm256_storeu_ps(re1.as_mut_ptr().add(i), rr);
+            _mm256_storeu_ps(im1.as_mut_ptr().add(i), ri);
+            i += 8;
+        }
+
+        let vscale4 = _mm256_castps256_ps128(vscale);
+        while i + 4 <= n {
+            let ar = _mm_loadu_ps(re1.as_ptr().add(i));
+            let ai = _mm_loadu_ps(im1.as_ptr().add(i));
+            let br = _mm_loadu_ps(re2.as_ptr().add(i));
+            let bi = _mm_loadu_ps(im2.as_ptr().add(i));
+            let rr = _mm_mul_ps(_mm_fmsub_ps(ar, br, _mm_mul_ps(ai, bi)), vscale4);
+            let ri = _mm_mul_ps(_mm_fmadd_ps(ar, bi, _mm_mul_ps(ai, br)), vscale4);
+            _mm_storeu_ps(re1.as_mut_ptr().add(i), rr);
+            _mm_storeu_ps(im1.as_mut_ptr().add(i), ri);
+            i += 4;
+        }
+
+        while i < n {
+            let ar = *re1.get_unchecked(i);
+            let ai = *im1.get_unchecked(i);
+            let br = *re2.get_unchecked(i);
+            let bi = *im2.get_unchecked(i);
+            *re1.get_unchecked_mut(i) = ar.mul_add(br, -(ai * bi)) * scale;
+            *im1.get_unchecked_mut(i) = ar.mul_add(bi, ai * br) * scale;
+            i += 1;
         }
     }
 }

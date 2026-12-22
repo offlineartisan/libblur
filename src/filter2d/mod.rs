@@ -50,6 +50,7 @@ mod filter_2d_rgba_fft;
 mod gather_channel;
 #[cfg(feature = "fft")]
 mod mul_spectrum;
+mod mul_spectrum_planar;
 #[cfg(all(target_arch = "aarch64", feature = "neon"))]
 mod neon;
 mod scan_point_2d;
@@ -70,3 +71,4 @@ pub use filter_2d_rgb_fft::{filter_2d_rgb_fft, filter_2d_rgb_fft_complex};
 pub use filter_2d_rgba::filter_2d_rgba;
 #[cfg(feature = "fft")]
 pub use filter_2d_rgba_fft::{filter_2d_rgba_fft, filter_2d_rgba_fft_complex};
+pub use mul_spectrum_planar::mul_spectrum_in_place_f32_planar;
